@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Reels from walkthrough videos** (video chat): `create_video_chat`,
+  `send_video_chat_message`, `get_video_chat` (with `wait_seconds` long-poll),
+  `wait_for_video_chat`, `confirm_video_chat_proposal` and
+  `restore_video_chat_version`, returning a `VideoChat` dataclass. The same
+  chat as "Video from chat" in the Pedra app. 10 credits per reel including
+  10 changes, then 1 per change.
+- `add_local_videos(property_id, paths)`: stream MP4/MOV/WebM files (up to
+  2 GB) into a property through a video upload link; they go with the next
+  video chat message on it.
+- `create_upload_link` takes `type="video"`.
+
 ## 0.4.0
 
 - **Virtual tours.** New methods for the Virtual Tour API:

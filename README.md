@@ -121,6 +121,13 @@ class ImageResponse:
 | `add_virtual_tour_scenes(tour_id, scenes, *, linking=None)` | `/add_virtual_tour_scenes` | `VirtualTour` |
 | `delete_virtual_tour(tour_id)` | `/delete_virtual_tour` | `DeleteVirtualTourResponse` |
 | `create_upload_link(*, property_id=None, name=None, type=None, language=None)` | `/create_upload_link` | `UploadLinkResponse` |
+| `create_video_chat(*, message=None, video_url(s)=None, image_urls=None, image_ids=None, listing_url=None, property_id=None, property_name=None)` | `/create_video_chat` | `VideoChat` |
+| `send_video_chat_message(video_chat_id, *, message=None, video_url(s)=None, ...)` | `/video_chat_message` | `VideoChat` |
+| `get_video_chat(video_chat_id, *, wait_seconds=None)` | `/video_chat_status` | `VideoChat` |
+| `wait_for_video_chat(video_chat_id, *, timeout=900)` | long-polls `/video_chat_status` | `VideoChat` |
+| `confirm_video_chat_proposal(video_chat_id, proposal_id)` | `/video_chat_confirm` | `VideoChat` |
+| `restore_video_chat_version(video_chat_id, version_id)` | `/video_chat_restore` | `VideoChat` |
+| `add_local_videos(property_id, paths)` | upload link `type="video"` | `AddLocalVideosResponse` |
 | `credits()` | `/credits` | `CreditsResponse` |
 | `feedback(*, image_url=None, image_id=None, vote=None, comment=None, credit_back=None)` | `/feedback` | `FeedbackResponse` |
 
@@ -284,6 +291,59 @@ photos = pedra.list_property_images(prop.property_id, type="360")
 
 On the free plan the tour builds, but its public link shows an upgrade page:
 responses carry `shareable=False` and a `shareable_note`.
+
+## Reels from walkthrough videos (video chat)
+
+Send raw videos of a home and say what you want, in words; Pedra edits a
+vertical reel (Instagram, TikTok) and answers in the same language. It is the
+same chat as "Video from chat" in the Pedra app: the reel lands in the
+property (`app_url`), where it can be edited too.
+
+Like tours, it is **asynchronous**: every call returns the chat right away,
+and `wait_for_video_chat` waits until it is no longer `"processing"`.
+
+```python
+chat = pedra.create_video_chat(
+    video_urls=["https://example.com/walkthrough.mp4"],
+    message="Reel for Instagram, upbeat music, show the terrace first, price 350.000 €",
+    property_name="Calle Mayor 3",
+)
+chat = pedra.wait_for_video_chat(chat.video_chat_id)
+print(chat.last_reply)  # show it to the user word for word
+print(chat.video_url)   # the reel (MP4)
+
+# Changes, in words.
+pedra.send_video_chat_message(chat.video_chat_id, message="Shorter, and a female voice")
+chat = pedra.wait_for_video_chat(chat.video_chat_id)
+
+# Paid extras Pedra offers (empty rooms, presenter...): ask the user first.
+for p in chat.proposals:
+    print(p["text"], p["credits"])
+# pedra.confirm_video_chat_proposal(chat.video_chat_id, chat.proposals[0]["proposalId"])
+```
+
+`status`: `"processing"` (poll again), `"ready"` (`video_url` is the current
+reel; `last_reply` says what was done and what couldn't be), `"failed"` (no
+reel came out) or `"waiting"` (Pedra needs something first, such as a video or
+credits). `versions` lists every cut; `restore_video_chat_version` goes back
+to one.
+
+**Videos on disk**: `add_local_videos` uploads MP4, MOV or WebM files (up to
+2 GB each, streamed) into a property; they go with the next message on it:
+
+```python
+prop = pedra.create_property(name="Calle Mayor 3")
+pedra.add_local_videos(prop.property_id, ["IMG_0412.MOV", "IMG_0413.MOV"])
+chat = pedra.create_video_chat(property_id=prop.property_id, message="Reel for TikTok")
+```
+
+For someone else's phone, `create_upload_link(property_id=..., type="video")`
+gives a no-login page to upload them from.
+
+**Credits**: 10 per reel, charged only when it renders, including up to 10
+changes; then 1 per change. Proposals cost their own `credits`, charged only
+when confirmed and given back if they fail. Free-plan accounts get a 403, as
+with `create_video`.
 
 ## Error handling
 

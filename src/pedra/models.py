@@ -210,7 +210,7 @@ class UploadLinkResponse:
     upload_url: str
     property_id: str
     property_name: Optional[str] = None
-    #: What the page accepts: ``"any"`` (photos and 360° photos) or ``"360"``.
+    #: What the page accepts: ``"any"`` (photos and 360° photos), ``"360"`` or ``"video"``.
     type: Optional[str] = None
     expires_at: Optional[str] = None
     #: Most files one link takes (100).
@@ -258,3 +258,56 @@ class AccessStatus:
     @property
     def approved(self) -> bool:
         return self.status == "approved"
+
+
+@dataclass
+class VideoChat:
+    """A reel's chat (video chat), as returned by every video chat method.
+
+    ``status``: ``"processing"`` (poll again), ``"ready"`` (``video_url`` is the
+    current reel; ``last_reply`` says what was done and what couldn't be),
+    ``"failed"`` (no reel came out) or ``"waiting"`` (Pedra needs something
+    first, such as a video or credits). Nested items (``proposals``,
+    ``versions``, ``messages``) are the API's dicts, with camelCase keys (e.g.
+    ``proposal["proposalId"]``, ``version["videoUrl"]``).
+    """
+
+    video_chat_id: str
+    property_id: Optional[str]
+    status: str
+    #: The property in the Pedra app, where the reel can be edited too.
+    app_url: Optional[str] = None
+    #: While processing: what it's doing (e.g. ``"labelling"``, ``"rendering"``).
+    stage: Optional[str] = None
+    #: While processing: estimated seconds left.
+    eta_seconds: Optional[int] = None
+    #: The current reel (vertical MP4).
+    video_url: Optional[str] = None
+    duration: Optional[float] = None
+    current_version_id: Optional[str] = None
+    #: Pedra's last message, to show the user word for word (None while processing).
+    last_reply: Optional[str] = None
+    #: Open paid offers (``proposalId``, ``action``, ``text``, ``credits``).
+    #: Confirm one only after the user agreed to its price.
+    proposals: List[Any] = field(default_factory=list)
+    #: Credits the next change costs (0 for the first 10 changes).
+    credits_for_next_change: Optional[int] = None
+    versions: List[Any] = field(default_factory=list)
+    messages: List[Any] = field(default_factory=list)
+    #: From :meth:`Pedra.confirm_video_chat_proposal`: the confirmed proposal's price.
+    proposal_credits: Optional[int] = None
+    raw: Any = field(repr=False, default=None)
+
+
+@dataclass
+class AddLocalVideosResponse:
+    """Result of :meth:`Pedra.add_local_videos`."""
+
+    property_id: str
+    #: The upload link the files went through (also works in a browser for 24 h).
+    upload_url: str
+    #: Uploaded, waiting for the next video chat message on this property:
+    #: ``{"path": ..., "key": ...}``.
+    added: List[Dict[str, str]] = field(default_factory=list)
+    #: ``{"path": ..., "error": ...}``.
+    failed: List[Dict[str, str]] = field(default_factory=list)
