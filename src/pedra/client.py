@@ -24,6 +24,8 @@ from .models import (
     PropertiesResponse,
     ScriptResponse,
     UploadLinkResponse,
+    VideoChat,
+    AddLocalVideosResponse,
     VideoResponse,
     VirtualTour,
     VirtualToursResponse,
@@ -44,6 +46,14 @@ _PANORAMA_MIME_BY_EXT = {
     ".png": "image/png",
     ".webp": "image/webp",
 }
+
+# Walkthrough videos for a video chat: what the upload page takes.
+_VIDEO_MIME_BY_EXT = {
+    ".mp4": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+}
+MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024
 
 PathLike = Union[str, "os.PathLike[str]"]
 
@@ -784,7 +794,8 @@ class Pedra:
 
         ``type="any"`` (the default) takes regular photos and 360° photos (2:1
         images are stored as 360° photos automatically); ``type="360"`` takes
-        only 360° photos — use it for a virtual tour. When they're done, list
+        only 360° photos — use it for a virtual tour; ``type="video"`` takes
+        walkthrough videos for a video chat (see :meth:`create_video_chat`). When they're done, list
         them with ``list_property_images(property_id)`` (``type="360"`` for
         360° photos) or call ``create_virtual_tour(property_id=...)``. Creates
         the property if no ``property_id`` is given. Over the daily link limit
@@ -835,6 +846,184 @@ class Pedra:
                     f"Virtual tour {tour_id} was still {tour.status} after {timeout}s"
                 )
             time.sleep(interval)
+
+    # --- reels from walkthrough videos (video chat) ---------------------------
+
+    def create_video_chat(
+        self,
+        *,
+        message: Optional[str] = None,
+        video_url: Optional[str] = None,
+        video_urls: Optional[List[str]] = None,
+        image_urls: Optional[List[str]] = None,
+        image_ids: Optional[List[str]] = None,
+        listing_url: Optional[str] = None,
+        property_id: Optional[str] = None,
+        property_name: Optional[str] = None,
+    ) -> VideoChat:
+        """Make a vertical reel from raw walkthrough videos by chatting with
+        Pedra's video editor (the same chat as in the Pedra app).
+
+        Pass the agent's request in their words as ``message`` and the videos
+        as public URLs (MP4, MOV or WebM, up to 2 GB each), or upload local
+        files first with :meth:`add_local_videos` and pass that
+        ``property_id``. 10 credits per reel, charged when it renders,
+        including up to 10 changes; then 1 credit per change. Returns right
+        away with ``status == "processing"``: use :meth:`wait_for_video_chat`.
+        (``/create_video_chat``)
+
+        Example::
+
+            chat = pedra.create_video_chat(video_url=url, message="Reel for Instagram")
+            chat = pedra.wait_for_video_chat(chat.video_chat_id)
+            print(chat.last_reply, chat.video_url)
+        """
+        return self._video_chat(
+            self._post(
+                "/create_video_chat",
+                message=message,
+                video_url=video_url,
+                video_urls=video_urls,
+                image_urls=image_urls,
+                image_ids=image_ids,
+                listing_url=listing_url,
+                property_id=property_id,
+                property_name=property_name,
+            )
+        )
+
+    def send_video_chat_message(
+        self,
+        video_chat_id: str,
+        *,
+        message: Optional[str] = None,
+        video_url: Optional[str] = None,
+        video_urls: Optional[List[str]] = None,
+        image_urls: Optional[List[str]] = None,
+        image_ids: Optional[List[str]] = None,
+        listing_url: Optional[str] = None,
+    ) -> VideoChat:
+        """Send the next message to a reel's chat: a change ("shorter",
+        "female voice"), an answer, or more videos, photos or a listing link.
+        Raises :class:`PedraAPIError` 409 while the previous message is still
+        processing. (``/video_chat_message``)"""
+        return self._video_chat(
+            self._post(
+                "/video_chat_message",
+                video_chat_id=video_chat_id,
+                message=message,
+                video_url=video_url,
+                video_urls=video_urls,
+                image_urls=image_urls,
+                image_ids=image_ids,
+                listing_url=listing_url,
+            )
+        )
+
+    def get_video_chat(
+        self, video_chat_id: str, *, wait_seconds: Optional[int] = None
+    ) -> VideoChat:
+        """Read a reel's chat. With ``wait_seconds`` (up to 50), the server
+        holds the answer while it is processing. Never spends credits.
+        (``/video_chat_status``)"""
+        return self._video_chat(
+            self._post(
+                "/video_chat_status",
+                video_chat_id=video_chat_id,
+                wait_seconds=wait_seconds,
+            )
+        )
+
+    def wait_for_video_chat(
+        self, video_chat_id: str, *, timeout: float = 900.0
+    ) -> VideoChat:
+        """Wait until the chat is no longer ``"processing"`` and return it
+        (``ready``, ``failed`` or ``waiting``: show ``last_reply``). Each call
+        long-polls up to 45 s. Raises :class:`PedraError` if it is still
+        processing after ``timeout`` seconds."""
+        deadline = time.monotonic() + timeout
+        while True:
+            left = int(deadline - time.monotonic())
+            chat = self.get_video_chat(video_chat_id, wait_seconds=max(0, min(45, left)))
+            if chat.status != "processing":
+                return chat
+            if time.monotonic() >= deadline:
+                raise PedraError(
+                    f"Video chat {video_chat_id} was still processing after {timeout}s"
+                )
+
+    def confirm_video_chat_proposal(
+        self, video_chat_id: str, proposal_id: str
+    ) -> VideoChat:
+        """Accept a paid proposal from ``chat.proposals`` (empty or furnish
+        rooms, night, presenter…). Spends its ``credits`` (given back if it
+        fails), so only after the user agreed. A new cut follows: wait for it
+        again. (``/video_chat_confirm``)"""
+        return self._video_chat(
+            self._post(
+                "/video_chat_confirm",
+                video_chat_id=video_chat_id,
+                proposal_id=proposal_id,
+            )
+        )
+
+    def restore_video_chat_version(
+        self, video_chat_id: str, version_id: str
+    ) -> VideoChat:
+        """Make an earlier version (``chat.versions``) the current reel. Free.
+        (``/video_chat_restore``)"""
+        return self._video_chat(
+            self._post(
+                "/video_chat_restore",
+                video_chat_id=video_chat_id,
+                version_id=version_id,
+            )
+        )
+
+    def add_local_videos(
+        self, property_id: str, paths: Sequence[PathLike]
+    ) -> AddLocalVideosResponse:
+        """Upload walkthrough videos from local disk through a ``type="video"``
+        upload link on the property: MP4, MOV or WebM, up to 2 GB each,
+        streamed (never read whole into memory). They wait there and go with
+        the next :meth:`create_video_chat` or :meth:`send_video_chat_message`
+        on that ``property_id``. Files that can't be uploaded are reported in
+        ``failed`` rather than raised."""
+        if not property_id:
+            raise PedraError("add_local_videos: property_id is required")
+        if not paths:
+            raise PedraError("add_local_videos: pass at least one file path")
+        link = self.create_upload_link(property_id=property_id, type="video")
+        page = link.upload_url.split("?")[0].rstrip("/")
+        added: List[Dict[str, str]] = []
+        failed: List[Dict[str, str]] = []
+        # One at a time, in the order given: the chat reads them in that order.
+        for order, raw_path in enumerate(paths):
+            path = os.fspath(raw_path)
+            content_type = _VIDEO_MIME_BY_EXT.get(os.path.splitext(path)[1].lower())
+            if not content_type:
+                failed.append({"path": path, "error": "Unsupported file type: a video must be MP4, MOV or WebM"})
+                continue
+            try:
+                size = os.path.getsize(path)
+                if size > MAX_VIDEO_BYTES:
+                    raise PedraError("File is larger than 2 GB")
+                presign = self._upload_page(page, "presign", {"contentType": content_type, "size": size})
+                self._put_file(presign["putUrl"], path, size, content_type)
+                done = self._upload_page(
+                    page,
+                    "complete",
+                    {"imageId": presign["imageId"], "name": os.path.basename(path), "order": order},
+                )
+                added.append({"path": path, "key": str(done.get("imageId") or presign["imageId"])})
+            except (OSError, PedraError) as err:
+                failed.append({"path": path, "error": str(err)})
+        return AddLocalVideosResponse(
+            property_id=link.property_id or property_id,
+            upload_url=link.upload_url,
+            added=added,
+            failed=failed,
+        )
 
     def credits(self) -> CreditsResponse:
         """Read the account's remaining credits and plan. Never deducts credits."""
@@ -927,6 +1116,66 @@ class Pedra:
             added_scenes=data.get("addedScenes"),
             raw=data,
         )
+
+    @staticmethod
+    def _video_chat(data: Dict[str, Any]) -> VideoChat:
+        return VideoChat(
+            video_chat_id=data.get("videoChatId", ""),
+            property_id=data.get("propertyId"),
+            status=data.get("status", ""),
+            app_url=data.get("appUrl"),
+            stage=data.get("stage"),
+            eta_seconds=data.get("etaSeconds"),
+            video_url=data.get("videoUrl"),
+            duration=data.get("duration"),
+            current_version_id=data.get("currentVersionId"),
+            last_reply=data.get("lastReply"),
+            proposals=data.get("proposals") or [],
+            credits_for_next_change=data.get("creditsForNextChange"),
+            versions=data.get("versions") or [],
+            messages=data.get("messages") or [],
+            proposal_credits=data.get("proposalCredits"),
+            raw=data,
+        )
+
+    def _upload_page(self, page: str, action: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        """The upload page's own calls (no API key: the link's token is the credential)."""
+        request = urllib.request.Request(
+            f"{page}/{action}",
+            data=json.dumps(body).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout, context=self._ssl_context) as response:
+                data = _parse_json(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            data = _parse_json(err.read().decode("utf-8", errors="replace"))
+            message = (data.get("error") if isinstance(data, dict) else None) or f"Upload {action} failed with status {err.code}"
+            raise PedraAPIError(message, status=err.code, body=data) from None
+        except urllib.error.URLError as err:
+            raise PedraError(f"Network error during upload {action}: {err.reason}") from err
+        if not isinstance(data, dict):
+            raise PedraError(f"Could not parse the upload {action} response")
+        return data
+
+    def _put_file(self, url: str, path: str, size: int, content_type: str) -> None:
+        """PUT a file to a presigned URL as a stream, with its length (the
+        bucket refuses chunked uploads)."""
+        with open(path, "rb") as fh:
+            request = urllib.request.Request(
+                url,
+                data=fh,
+                method="PUT",
+                headers={"Content-Type": content_type, "Content-Length": str(size)},
+            )
+            try:
+                with urllib.request.urlopen(request, context=self._ssl_context) as response:
+                    response.read()
+            except urllib.error.HTTPError as err:
+                raise PedraError(f"Upload failed with status {err.code}") from None
+            except urllib.error.URLError as err:
+                raise PedraError(f"Network error uploading {path}: {err.reason}") from err
 
     @staticmethod
     def _image(data: Dict[str, Any]) -> ImageResponse:
