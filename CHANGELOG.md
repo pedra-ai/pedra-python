@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - **Reels from walkthrough videos** (video chat): `create_video_chat`,
   `send_video_chat_message`, `get_video_chat` (with `wait_seconds` long-poll),

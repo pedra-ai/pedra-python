@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pedra"
-version = "0.4.0"
+version = "0.5.0"
 description = "Official Python SDK for the Pedra API — AI photo editing for real estate (virtual staging, renovation, enhancement, video, 360° virtual tours)."
 readme = "README.md"
 requires-python = ">=3.8"
